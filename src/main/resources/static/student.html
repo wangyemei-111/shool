@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>学生评教</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <h1>我的评教</h1>
+  <div class="who"><span id="whoName"></span> · <a class="link" href="javascript:logout()">退出</a></div>
+</header>
+
+<!-- 任务列表 -->
+<div class="wrap" id="listView">
+  <div class="card" id="progressCard" hidden></div>
+  <p class="muted" style="margin:12px 0 0" id="listTip">加载中…</p>
+  <div id="taskList"></div>
+</div>
+
+<!-- 评价表单 -->
+<div class="wrap" id="evalView" hidden>
+  <div class="card">
+    <div class="row">
+      <div>
+        <h3 id="evCourse">—</h3>
+        <div class="muted" id="evTeacher"></div>
+      </div>
+      <button class="btn ghost btn-sm" onclick="backToList()">返回</button>
+    </div>
+    <p class="muted" style="margin:10px 0 0">5＝非常符合　4＝比较符合　3＝一般　2＝不太符合　1＝非常不符合</p>
+  </div>
+
+  <div id="qArea"></div>
+
+  <div class="card">
+    <h3>总体评价</h3>
+    <div class="muted">你对本课程任课教师本学期教学的总体满意度是</div>
+    <div class="scale" id="overallScale"></div>
+
+    <div style="margin-top:18px">
+      <div class="muted">最值得肯定的方面（可多选）</div>
+      <div class="chips" id="goodChips"></div>
+    </div>
+
+    <div style="margin-top:18px">
+      <div class="muted">最需要改进的方面（可多选）</div>
+      <div class="chips" id="badChips"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>开放题</h3>
+    <div class="muted">可写具体事例，请避免人身攻击性表述；不填也可以提交</div>
+    <div style="margin-top:14px">
+      <label class="muted">1. 该教师在教学中最值得肯定的做法</label>
+      <textarea id="a101" maxlength="500" placeholder="例如：讲电池拆装时先示范再逐个纠正动作"></textarea>
+    </div>
+    <div style="margin-top:14px">
+      <label class="muted">2. 需要改进什么，请提具体建议</label>
+      <textarea id="a102" maxlength="500"></textarea>
+    </div>
+    <div style="margin-top:14px">
+      <label class="muted">3. 你在本课程学习中遇到的主要困难</label>
+      <textarea id="a103" maxlength="500"></textarea>
+    </div>
+    <div style="margin-top:14px">
+      <label class="muted">4. 对班级教学和学校管理的其他意见</label>
+      <textarea id="a104" maxlength="500"></textarea>
+    </div>
+  </div>
+
+  <div class="footer-actions">
+    <button class="btn" id="submitBtn" onclick="submitEval()">提交评价（已答 <span id="answered">0</span>/20）</button>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+const user = requireLogin(1);
+if (user) document.getElementById('whoName').textContent = user.name;
+
+const GOOD_TAGS = ['教学态度认真','专业知识扎实','实践指导到位','课堂管理有效','作业辅导及时','尊重关爱学生','教学内容实用'];
+const BAD_TAGS  = ['教学内容偏难或偏易','教学方法单一','实践操作机会不足','课堂纪律管理不够','作业布置或批改反馈不足','答疑辅导不够及时','教学进度过快或过慢'];
+const OVERALL_LABELS = ['非常不满意','不太满意','一般','比较满意','非常满意'];
+
+let current = null;      // 当前任务详情
+let answers = {};        // indicatorId -> 1..5
+let overall = 0;
+const goodSet = new Set(), badSet = new Set();
+
+/* ---------------- 列表 ---------------- */
+async function loadTasks() {
+  const box = document.getElementById('taskList');
+  try {
+    const list = await api('/student/tasks');
+    if (!list.length) {
+      document.getElementById('listTip').textContent = '当前没有进行中的评价任务。';
+      return;
+    }
+    const doneCount = list.filter(t => t.submitted > 0).length;
+    const rate = Math.round(doneCount / list.length * 100);
+
+    const pc = document.getElementById('progressCard');
+    pc.hidden = false;
+    pc.innerHTML = `
+      <div class="row">
+        <div>
+          <h3 style="margin:0">${user ? esc(user.name) : ''}　已完成 ${doneCount} / ${list.length}</h3>
+          <div class="muted">按自己的感受打分即可，提交后不能修改</div>
+        </div>
+        <span class="tag ${doneCount === list.length ? 'done' : 'wait'}">${doneCount === list.length ? '全部完成' : '还剩 ' + (list.length - doneCount) + ' 位'}</span>
+      </div>
+      <div class="bar"><i style="width:${rate}%"></i></div>`;
+
+    document.getElementById('listTip').textContent = doneCount === list.length
+      ? '本班任课教师已全部评完，感谢配合。'
+      : '下面是本班 ' + list.length + ' 位任课教师，逐位点开评价，提交一份算一份。';
+    box.innerHTML = list.map(t => `
+      <div class="card" onclick="openTask(${t.taskId})">
+        <div class="row">
+          <div>
+            <h3>${esc(t.courseName)}</h3>
+            <div class="muted">任课教师：${esc(t.teacherName)}</div>
+          </div>
+          <span class="tag ${t.submitted > 0 ? 'done' : 'wait'}">${t.submitted > 0 ? '已提交' : '待评价'}</span>
+        </div>
+      </div>`).join('');
+  } catch (e) {
+    document.getElementById('listTip').textContent = e.message;
+  }
+}
+
+/* ---------------- 打开任务 ---------------- */
+async function openTask(id) {
+  try {
+    const d = await api('/student/task/' + id);
+    if (d.submitted) { toast('这份评价你已经提交过了'); return; }
+    current = d;
+    answers = {}; overall = 0; goodSet.clear(); badSet.clear();
+
+    document.getElementById('evCourse').textContent = d.courseName;
+    document.getElementById('evTeacher').textContent = d.className + '　任课教师：' + d.teacherName;
+    renderQuestions(d.indicators);
+    renderOverall();
+    renderChips('goodChips', GOOD_TAGS, goodSet);
+    renderChips('badChips', BAD_TAGS, badSet);
+    ['a101','a102','a103','a104'].forEach(k => document.getElementById(k).value = '');
+
+    document.getElementById('listView').hidden = true;
+    document.getElementById('evalView').hidden = false;
+    window.scrollTo(0, 0);
+    updateProgress();
+  } catch (e) { toast(e.message); }
+}
+
+function backToList() {
+  document.getElementById('evalView').hidden = true;
+  document.getElementById('listView').hidden = false;
+  window.scrollTo(0, 0);
+}
+
+/* ---------------- 题目渲染 ---------------- */
+function renderQuestions(list) {
+  // 不分类别，按题号 1—20 顺序平铺
+  const sorted = [...list].sort((a, b) => (a.questionNo || 0) - (b.questionNo || 0));
+
+  document.getElementById('qArea').innerHTML = `
+    <div class="card" style="padding:0">
+      ${sorted.map(q => `
+        <div class="q">
+          <div><span class="no">${q.questionNo}.</span>${esc(q.name)}</div>
+          <div class="scale" data-ind="${q.id}">
+            ${[5,4,3,2,1].map(v => `<button type="button" onclick="pick(${q.id},${v},this)">${v}</button>`).join('')}
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function pick(indId, v, btn) {
+  answers[indId] = v;
+  btn.parentNode.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  updateProgress();
+}
+
+function renderOverall() {
+  document.getElementById('overallScale').innerHTML = OVERALL_LABELS.map((label, i) => {
+    const v = i + 1;
+    return `<button type="button" onclick="pickOverall(${v},this)">${label}</button>`;
+  }).join('');
+}
+
+function pickOverall(v, btn) {
+  overall = v;
+  btn.parentNode.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+}
+
+function renderChips(boxId, tags, set) {
+  document.getElementById(boxId).innerHTML = tags.map((t, i) =>
+    `<button type="button" class="chip" onclick="toggleChip('${boxId}',${i},this)">${esc(t)}</button>`).join('');
+  window['_tags_' + boxId] = tags;
+}
+
+function toggleChip(boxId, i, btn) {
+  const tags = window['_tags_' + boxId];
+  const set = boxId === 'goodChips' ? goodSet : badSet;
+  const v = tags[i];
+  if (set.has(v)) { set.delete(v); btn.classList.remove('on'); }
+  else { set.add(v); btn.classList.add('on'); }
+}
+
+// 保证提交按钮里的 <span id="answered"> 结构始终存在（提交中会临时改写按钮文字）
+function ensureSubmitLabel() {
+  const btn = document.getElementById('submitBtn');
+  if (!btn) return null;
+  if (!document.getElementById('answered')) {
+    btn.innerHTML = '提交评价（已答 <span id="answered">0</span>/20）';
+  }
+  return btn;
+}
+
+function updateProgress() {
+  const n = Object.keys(answers).length;
+  const btn = ensureSubmitLabel();
+  const el = document.getElementById('answered');
+  if (el) el.textContent = n;
+  if (btn) btn.disabled = false;
+}
+
+/* ---------------- 提交 ---------------- */
+async function submitEval() {
+  const total = current.indicators.length;
+  if (Object.keys(answers).length < total) { toast('还有 ' + (total - Object.keys(answers).length) + ' 题没答'); return; }
+  if (!overall) { toast('请选择总体满意度'); return; }
+
+  const body = {
+    taskId: current.taskId,
+    overall,
+    tagsGood: Array.from(goodSet).join(','),
+    tagsImprove: Array.from(badSet).join(','),
+    scores: Object.keys(answers).map(k => ({ indicatorId: Number(k), score: answers[k] })),
+    answers: {
+      q101: document.getElementById('a101').value,
+      q102: document.getElementById('a102').value,
+      q103: document.getElementById('a103').value,
+      q104: document.getElementById('a104').value
+    }
+  };
+
+  const btn = ensureSubmitLabel();
+  btn.disabled = true; btn.innerHTML = '提交中…';
+  try {
+    await api('/student/submit', 'POST', body);
+    toast('提交成功，感谢你的评价');
+    setTimeout(() => { backToList(); loadTasks(); }, 900);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    // 重建 <span id="answered">，否则下一次评价时 updateProgress 找不到该元素
+    btn.innerHTML = '提交评价（已答 <span id="answered">' + Object.keys(answers).length + '</span>/20）';
+    btn.disabled = false;
+  }
+}
+
+loadTasks();
+</script>
+</body>
+</html>

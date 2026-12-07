@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>班级参评详情</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    .wrap-wide{max-width:1040px;margin:0 auto;padding:0 16px}
+    .stat{grid-template-columns:repeat(4,1fr)}
+    @media (max-width:760px){ .stat{grid-template-columns:1fr 1fr} }
+    .bar i.warn{background:var(--warn)}
+    .bar i.ok{background:var(--ok)}
+    td.name{font-weight:600}
+    .miss{color:#b45309;font-size:12px;line-height:1.6}
+    .search{max-width:220px;padding:8px 12px;font-size:14px}
+    table.tbl th{position:sticky;top:56px;background:#fff;z-index:2}
+  </style>
+</head>
+<body>
+<header class="top">
+  <h1 id="title">班级参评详情</h1>
+  <div class="who"><span id="whoName"></span> · <a class="link" href="/admin.html">返回班级列表</a></div>
+</header>
+
+<div class="wrap-wide">
+  <div class="stat" id="stat"></div>
+
+  <div class="card">
+    <h3>各位任课教师被评进度</h3>
+    <div class="muted">不足 5 份样本不显示均分，避免靠小样本反推是谁评的。</div>
+    <table class="tbl" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th>任课教师</th><th>课程</th>
+          <th class="num">已评</th><th class="num">应评</th>
+          <th class="num">完成率</th><th class="num">均分</th><th class="num">总体满意度</th>
+        </tr>
+      </thead>
+      <tbody id="teacherBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <h3 style="margin:0">未评完学生 <span id="pendingCount" class="muted"></span></h3>
+      <input class="search" id="kw" placeholder="搜学号或姓名" oninput="renderPending()">
+    </div>
+    <div class="muted" style="margin-top:6px">点开班级就能看到学号和姓名，方便班主任逐一催。</div>
+    <table class="tbl" style="margin-top:10px">
+      <thead>
+        <tr><th style="width:88px">学号</th><th style="width:100px">姓名</th><th style="width:110px">已评/应评</th><th>还差这些老师没评</th></tr>
+      </thead>
+      <tbody id="pendingBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>已全部评完的学生 <span id="doneCount" class="muted"></span></h3>
+    <div id="doneList" class="muted" style="margin-top:6px;line-height:1.9"></div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+const user = requireLogin(3);
+if (user) document.getElementById('whoName').textContent = user.name;
+
+const classId = new URLSearchParams(location.search).get('id');
+let pendingRows = [];
+
+async function load() {
+  if (!classId) { toast('缺少班级参数'); return; }
+  try {
+    const d = await api('/admin/class/' + classId);
+    const info = d.classInfo || {};
+    document.getElementById('title').textContent = (info.className || '班级') + ' · 参评详情';
+
+    const total = (d.studentCount || 0) * (d.teacherCount || 0);
+    const done = (d.teachers || []).reduce((a, t) => a + (t.submitted || 0), 0);
+    document.getElementById('stat').innerHTML = `
+      <div><b>${d.studentCount || 0}</b><span>班级人数</span></div>
+      <div><b>${d.teacherCount || 0}</b><span>任课教师</span></div>
+      <div><b>${done} / ${total}</b><span>已交份数</span></div>
+      <div><b>${total ? Math.round(done / total * 100) : 0}%</b><span>班级完成率</span></div>`;
+
+    document.getElementById('teacherBody').innerHTML = (d.teachers || []).map(t => {
+      const rate = t.rate || 0;
+      return `<tr>
+        <td class="name">${esc(t.teacherName)}</td>
+        <td>${esc(t.courseName)}</td>
+        <td class="num">${t.submitted}</td>
+        <td class="num">${t.studentCount}</td>
+        <td class="num">${rate}%
+          <div class="bar"><i class="${rate >= 90 ? 'ok' : rate < 50 ? 'warn' : ''}" style="width:${rate}%"></i></div>
+        </td>
+        <td class="num">${t.avgScore == null ? '样本不足' : t.avgScore}</td>
+        <td class="num">${t.avgOverall == null ? '—' : t.avgOverall}</td>
+      </tr>`;
+    }).join('');
+
+    pendingRows = d.pending || [];
+    document.getElementById('pendingCount').textContent = `（${d.pendingStudents || 0} 人）`;
+    renderPending();
+
+    const fin = d.finished || [];
+    document.getElementById('doneCount').textContent = `（${d.doneStudents || 0} 人）`;
+    document.getElementById('doneList').innerHTML = fin.length
+      ? fin.map(s => `${esc(s.no)} ${esc(s.name)}`).join('　·　')
+      : '暂无';
+  } catch (e) {
+    document.getElementById('stat').innerHTML = '<div class="card muted">' + esc(e.message) + '</div>';
+  }
+}
+
+function renderPending() {
+  const kw = (document.getElementById('kw').value || '').trim();
+  const rows = kw ? pendingRows.filter(r => (r.no + r.name).includes(kw)) : pendingRows;
+  document.getElementById('pendingBody').innerHTML = rows.map(r => `<tr>
+      <td>${esc(r.no)}</td>
+      <td class="name">${esc(r.name)}</td>
+      <td class="num">${r.done} / ${r.total}</td>
+      <td class="miss">${(r.missing || []).map(esc).join('、')}</td>
+    </tr>`).join('') || `<tr><td colspan="4" class="muted">${kw ? '没有匹配的学生' : '全部评完，无待催学生'}</td></tr>`;
+}
+
+load();
+</script>
+</body>
+</html>

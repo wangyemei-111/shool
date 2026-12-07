@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>教务后台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    .wrap-wide{max-width:1040px;margin:0 auto;padding:0 16px}
+    .stat{grid-template-columns:repeat(5,1fr)}
+    @media (max-width:760px){ .stat{grid-template-columns:1fr 1fr} }
+    .cls{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:10px;align-items:center;
+         background:#fff;border-radius:12px;padding:14px;margin-top:10px;cursor:pointer;
+         border:1px solid transparent;transition:border-color .15s}
+    .cls:hover{border-color:var(--primary)}
+    .cls b{font-size:15px;font-weight:600}
+    .cls .k{font-size:12px;color:var(--sub);display:block;margin-bottom:2px}
+    .cls .v{font-size:16px;font-weight:600}
+    @media (max-width:760px){ .cls{grid-template-columns:1fr 1fr} }
+    .bar i.warn{background:var(--warn)}
+    .tabs{display:inline-flex;background:#fff;border-radius:10px;padding:4px;gap:4px;margin:0 0 14px;
+          border:1px solid #e8ebf0}
+    .tabs a{padding:8px 18px;border-radius:8px;font-size:14px;color:var(--sub);text-decoration:none}
+    .tabs a.on{background:var(--primary);color:#fff;font-weight:600}
+    .tbl tr.link{cursor:pointer}
+    .tbl tr.link:hover td{background:#f7f9fc}
+    td.tname{font-weight:600}
+    .hide{display:none}
+  </style>
+</head>
+<body>
+<header class="top">
+  <h1>教务后台</h1>
+  <div class="who"><span id="whoName"></span> · <a class="link" href="javascript:logout()">退出</a></div>
+</header>
+
+<div class="wrap-wide">
+  <div class="stat" id="stat"></div>
+
+  <div class="tabs">
+    <a href="javascript:switchTab('class')" id="tabBtnClass" class="on">班级参评</a>
+    <a href="javascript:switchTab('teacher')" id="tabBtnTeacher">教师统计</a>
+  </div>
+
+  <div id="tabClass">
+    <div class="card">
+      <h3>班级参评情况</h3>
+      <div class="muted">点击任一班级，可查看该班每位教师的参评进度，以及还没评完的学生学号与姓名。</div>
+      <div id="classList" style="margin-top:10px"></div>
+      <p class="muted" style="margin:14px 0 0">
+        完成率 = 已提交份数 ÷（学生数 × 任课教师数）；「已评完」指该生把本班所有任课教师都评过一遍。
+      </p>
+    </div>
+  </div>
+
+  <div id="tabTeacher" class="hide">
+    <div class="card">
+      <h3>教师被评统计</h3>
+      <div class="muted">跨班任教的老师合并为一行。点击某位教师，可看他各班级、各课程的得分构成，以及每一份评价是谁提交的。</div>
+      <table class="tbl" style="margin-top:10px">
+        <thead>
+          <tr>
+            <th>教师</th><th>任课课程</th>
+            <th class="num">班级</th><th class="num">已评/应评</th>
+            <th class="num">完成率</th><th class="num">均分</th><th class="num">总体满意度</th>
+          </tr>
+        </thead>
+        <tbody id="teacherBody"></tbody>
+      </table>
+      <p class="muted" style="margin:14px 0 0">
+        均分 = 20 道评分题折算百分制后的平均；总体满意度为问卷最后一题（1—5 分）。样本为 0 时显示“—”。
+      </p>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+const user = requireLogin(3);
+if (user) document.getElementById('whoName').textContent = user.name;
+
+let teacherRows = [];
+let loadedTeacher = false;
+
+async function load() {
+  try {
+    const d = await api('/admin/overview');
+    const s = d.stat || {};
+    document.getElementById('stat').innerHTML = `
+      <div><b>${s.studentTotal || 0}</b><span>在校学生</span></div>
+      <div><b>${s.teacherTotal || 0}</b><span>任课教师</span></div>
+      <div><b>${s.taskTotal || 0}</b><span>评价任务</span></div>
+      <div><b>${s.recordTotal || 0}</b><span>已收评价</span></div>
+      <div><b>${s.avgScore == null ? '—' : s.avgScore}</b><span>总均分</span></div>`;
+
+    document.getElementById('classList').innerHTML = (d.classes || []).map(c => {
+      const denom = (c.studentCount || 0) * (c.teacherCount || 0);
+      const rate = denom ? Math.round((c.submitCount || 0) / denom * 100) : 0;
+      return `<div class="cls" onclick="openClass(${c.classId})">
+        <div>
+          <b>${esc(c.className)}</b>
+          <div class="muted">${esc(c.grade)} 级 · ${c.studentCount || 0} 人 · ${c.teacherCount || 0} 位任课教师</div>
+        </div>
+        <div><span class="k">已评完 / 未评完</span><span class="v">${c.doneStudents || 0} / ${c.pendingStudents || 0}</span></div>
+        <div><span class="k">已提交份数</span><span class="v">${c.submitCount || 0} <span class="muted">/ ${denom}</span></span></div>
+        <div>
+          <span class="k">完成率</span><span class="v">${rate}%</span>
+          <div class="bar"><i class="${rate < 60 ? 'warn' : ''}" style="width:${rate}%"></i></div>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    document.getElementById('stat').innerHTML = '<div class="card muted">' + esc(e.message) + '</div>';
+  }
+}
+
+async function loadTeachers() {
+  if (loadedTeacher) return;
+  loadedTeacher = true;
+  try {
+    teacherRows = await api('/admin/teachers') || [];
+    renderTeachers();
+  } catch (e) {
+    document.getElementById('teacherBody').innerHTML = `<tr><td colspan="7" class="muted">${esc(e.message)}</td></tr>`;
+    loadedTeacher = false;
+  }
+}
+
+function renderTeachers() {
+  document.getElementById('teacherBody').innerHTML = teacherRows.map(t => {
+    const rate = t.rate || 0;
+    return `<tr class="link" onclick="openTeacher(${t.teacherId})">
+      <td class="tname">${esc(t.teacherName)}</td>
+      <td class="muted">${esc(t.courses || '—')}</td>
+      <td class="num">${t.classCount || 0}</td>
+      <td class="num">${t.submitted || 0} / ${t.needCount || 0}</td>
+      <td class="num">${rate}%
+        <div class="bar"><i class="${rate >= 90 ? 'ok' : rate < 50 ? 'warn' : ''}" style="width:${rate}%"></i></div>
+      </td>
+      <td class="num">${t.avgScore == null ? '—' : t.avgScore}</td>
+      <td class="num">${t.avgOverall == null ? '—' : t.avgOverall}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="7" class="muted">暂无教师数据</td></tr>';
+}
+
+function switchTab(which) {
+  const isClass = which === 'class';
+  document.getElementById('tabClass').classList.toggle('hide', !isClass);
+  document.getElementById('tabTeacher').classList.toggle('hide', isClass);
+  document.getElementById('tabBtnClass').classList.toggle('on', isClass);
+  document.getElementById('tabBtnTeacher').classList.toggle('on', !isClass);
+  if (!isClass) loadTeachers();
+  history.replaceState(null, '', isClass ? '/admin.html' : '/admin.html?tab=teacher');
+}
+
+function openClass(id) { location.href = '/admin-class.html?id=' + id; }
+function openTeacher(id) { location.href = '/admin-teacher.html?id=' + id; }
+
+load();
+if (new URLSearchParams(location.search).get('tab') === 'teacher') switchTab('teacher');
+</script>
+</body>
+</html>

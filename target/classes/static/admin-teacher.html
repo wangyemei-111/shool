@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>教师被评详情</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    .wrap-wide{max-width:1040px;margin:0 auto;padding:0 16px}
+    .stat{grid-template-columns:repeat(5,1fr)}
+    @media (max-width:760px){ .stat{grid-template-columns:1fr 1fr} }
+    .bar i.warn{background:var(--warn)}
+    .bar i.ok{background:var(--ok)}
+    td.tname{font-weight:600}
+    .search{max-width:220px;padding:8px 12px;font-size:14px}
+    table.tbl th{position:sticky;top:56px;background:#fff;z-index:2}
+    .cls-tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--primary-soft);color:var(--primary);margin-right:6px}
+    tr.rec{cursor:pointer}
+    tr.rec:hover td{background:#fafbfc}
+    .caret{color:var(--sub);font-size:12px}
+    tr.rec-more td{background:#fafbfc;padding:0}
+    .fb{padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+    .fb-line{display:flex;gap:10px;font-size:13px;align-items:baseline}
+    .fb-line .muted{min-width:84px}
+    .chip.static{margin:0 6px 6px 0;padding:3px 10px;font-size:12px;display:inline-block}
+    .open-q{font-size:13px;border-top:1px dashed var(--line);padding-top:8px}
+    .open-q .muted{font-size:12px;margin-bottom:2px}
+  </style>
+</head>
+<body>
+<header class="top">
+  <h1 id="title">教师被评详情</h1>
+  <div class="who"><span id="whoName"></span> · <a class="link" href="/admin.html?tab=teacher">返回教师统计</a></div>
+</header>
+
+<div class="wrap-wide">
+  <div class="stat" id="stat"></div>
+
+  <div class="card">
+    <h3>分数构成（按班级 / 课程）</h3>
+    <div class="muted">同一位教师在不同班、不同课的得分分开统计，班与班之间的差异能直接看出来。</div>
+    <table class="tbl" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th>班级</th><th>课程</th>
+          <th class="num">已评</th><th class="num">应评</th>
+          <th class="num">完成率</th><th class="num">均分</th><th class="num">总体满意度</th>
+        </tr>
+      </thead>
+      <tbody id="taskBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <h3 style="margin:0">逐条评价明细 <span id="recCount" class="muted"></span></h3>
+      <input class="search" id="kw" placeholder="搜学号、姓名或班级" oninput="renderRecords()">
+    </div>
+    <div class="muted" style="margin-top:6px">此处显示学号与姓名，仅供教务核对；教师本人的后台不提供该明细。</div>
+    <table class="tbl" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th style="width:86px">学号</th><th style="width:96px">姓名</th>
+          <th>班级</th><th>课程</th>
+          <th class="num" style="width:150px">提交时间</th>
+          <th class="num" style="width:80px">均分</th><th class="num" style="width:100px">满意度</th>
+          <th style="width:36px"></th>
+        </tr>
+      </thead>
+      <tbody id="recBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+const user = requireLogin(3);
+if (user) document.getElementById('whoName').textContent = user.name;
+
+const teacherId = new URLSearchParams(location.search).get('id');
+let recRows = [];
+
+async function load() {
+  if (!teacherId) { toast('缺少教师参数'); return; }
+  try {
+    const d = await api('/admin/teacher/' + teacherId);
+    const t = d.teacher || {};
+    const s = d.summary || {};
+    document.getElementById('title').textContent = (t.teacherName || '教师') + ' · 被评详情';
+
+    const courses = [...new Set((d.tasks || []).map(x => x.courseName))];
+    document.getElementById('stat').innerHTML = `
+      <div><b>${s.classCount || 0}</b><span>任课班级</span></div>
+      <div><b>${s.taskCount || 0}</b><span>评价任务</span></div>
+      <div><b>${s.submitted || 0} / ${s.needCount || 0}</b><span>已评 / 应评</span></div>
+      <div><b>${s.avgScore == null ? '—' : s.avgScore}</b><span>均分</span></div>
+      <div><b>${s.avgOverall == null ? '—' : s.avgOverall}</b><span>总体满意度</span></div>`;
+
+    document.getElementById('taskBody').innerHTML = (d.tasks || []).map(x => {
+      const rate = x.rate || 0;
+      return `<tr>
+        <td class="tname">${esc(x.className)}</td>
+        <td>${esc(x.courseName)}</td>
+        <td class="num">${x.submitted}</td>
+        <td class="num">${x.needCount}</td>
+        <td class="num">${rate}%
+          <div class="bar"><i class="${rate >= 90 ? 'ok' : rate < 50 ? 'warn' : ''}" style="width:${rate}%"></i></div>
+        </td>
+        <td class="num">${x.avgScore == null ? '样本不足' : x.avgScore}</td>
+        <td class="num">${x.avgOverall == null ? '—' : x.avgOverall}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="7" class="muted">暂无评价</td></tr>';
+
+    recRows = d.records || [];
+    document.getElementById('recCount').textContent = `（${recRows.length} 份）`;
+    renderRecords();
+
+    if (courses.length) document.getElementById('title').textContent =
+      (t.teacherName || '教师') + ' · ' + courses.join('、') + ' · 被评详情';
+  } catch (e) {
+    document.getElementById('stat').innerHTML = '<div class="card muted">' + esc(e.message) + '</div>';
+  }
+}
+
+function renderRecords() {
+  const kw = (document.getElementById('kw').value || '').trim();
+  const rows = kw ? recRows.filter(r => ((r.no || '') + (r.name || '') + (r.className || '')).includes(kw)) : recRows;
+  document.getElementById('recBody').innerHTML = rows.map(r => {
+    const rid = r.recordId;
+    const canOpen = rid != null;
+    return `<tr class="${canOpen ? 'rec' : ''}" ${canOpen ? `onclick="toggleRec(${rid})"` : ''}>
+      <td>${esc(r.no)}</td>
+      <td class="tname">${esc(r.name)}</td>
+      <td>${esc(r.className)}</td>
+      <td>${esc(r.courseName)}</td>
+      <td class="num">${esc(String(r.submitTime || '').replace('T', ' ').slice(0, 16))}</td>
+      <td class="num">${r.totalScore == null ? '—' : r.totalScore}</td>
+      <td class="num">${r.overall ? r.overall : '—'}</td>
+      <td class="num">${canOpen ? '<span class="caret" id="caret_' + rid + '">▸</span>' : ''}</td>
+    </tr>
+    ${canOpen ? `<tr class="rec-more" id="more_${rid}" hidden><td colspan="8">${feedbackHtml(r)}</td></tr>` : ''}`;
+  }).join('') || `<tr><td colspan="8" class="muted">${kw ? '没有匹配的记录' : '该教师还没有收到评价'}</td></tr>`;
+}
+
+const OVERALL_TEXT = ['', '非常不满意', '不太满意', '一般', '比较满意', '非常满意'];
+const OPEN_LABELS = {
+  '101': '最值得肯定的做法',
+  '102': '需要改进什么',
+  '103': '学习中的主要困难',
+  '104': '对教学和学校管理的意见'
+};
+
+function feedbackHtml(r) {
+  const good = (r.tagsGood || '').split(',').filter(Boolean);
+  const bad = (r.tagsImprove || '').split(',').filter(Boolean);
+  const ans = r.answers || {};
+  const chips = arr => arr.length
+    ? arr.map(t => `<span class="chip static">${esc(t)}</span>`).join('')
+    : '<span class="muted">未选</span>';
+  const openRows = Object.keys(OPEN_LABELS).map(k => {
+    const v = (ans[k] || '').trim();
+    return `<div class="open-q">
+      <div class="muted">${OPEN_LABELS[k]}</div>
+      <div class="${v ? '' : 'muted'}">${v ? esc(v) : '未填写'}</div>
+    </div>`;
+  }).join('');
+  return `<div class="fb">
+    <div class="fb-line"><span class="muted">总体满意度</span>
+      <b>${r.overall ? (OVERALL_TEXT[r.overall] + '（' + r.overall + '/5）') : '未选'}</b></div>
+    <div class="fb-line"><span class="muted">最值得肯定</span><span>${chips(good)}</span></div>
+    <div class="fb-line"><span class="muted">最需改进</span><span>${chips(bad)}</span></div>
+    ${openRows}
+  </div>`;
+}
+
+function toggleRec(rid) {
+  const box = document.getElementById('more_' + rid);
+  const caret = document.getElementById('caret_' + rid);
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (caret) caret.textContent = box.hidden ? '▸' : '▾';
+}
+
+load();
+</script>
+</body>
+</html>

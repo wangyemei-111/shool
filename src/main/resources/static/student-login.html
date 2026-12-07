@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>学生登录 · 评教</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="login-page">
+  <div class="box">
+    <h1>学生评教登录</h1>
+    <div class="sub">2026—2027 学年第一学期</div>
+
+    <div class="card" style="margin:0">
+      <div class="field">
+        <label>学号</label>
+        <input id="username" inputmode="numeric" autocomplete="username" placeholder="如 26001">
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码">
+      </div>
+      <button class="btn" id="loginBtn">登 录</button>
+      <p class="muted" style="margin:14px 0 0;line-height:1.7">
+        初始密码为 <b>my + 学号</b>
+      </p>
+      <p class="muted" style="margin:6px 0 0;line-height:1.7">
+        同一账号只能在一台设备上登录
+      </p>
+    </div>
+
+    <div class="switch">
+      <a href="/teacher-login.html">教师登录</a><i>|</i><a href="/admin-login.html">教务登录</a>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+  const ROLE = 1;
+  const btn = document.getElementById('loginBtn');
+  showQueryMsg();
+
+  async function doLogin() {
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value;
+    if (!username || !password) { toast('请输入学号和密码'); return; }
+    btn.disabled = true;
+    btn.textContent = '登录中…';
+    try {
+      const data = await api('/auth/login', 'POST', { username, password, role: ROLE }, { silent: true });
+      saveLogin(data);
+      location.href = '/student.html';
+    } catch (e) {
+      toast(e.message, 2600);
+      btn.disabled = false;
+      btn.textContent = '登 录';
+    }
+  }
+
+  btn.addEventListener('click', doLogin);
+  document.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+</script>
+</body>
+</html>

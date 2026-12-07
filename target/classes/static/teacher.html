@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>我的评价结果</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    .fb-item{border-top:1px solid var(--line);padding:12px 0}
+    .fb-item:first-child{border-top:0}
+    .fb-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px}
+    .fb-line{display:flex;gap:10px;font-size:13px;margin-top:6px;align-items:baseline}
+    .fb-line .muted{min-width:76px}
+    .chip.static{margin:0 6px 6px 0;padding:3px 10px;font-size:12px;display:inline-block}
+    .fb-open{font-size:13px;margin-top:8px;background:#fafbfc;border-radius:8px;padding:8px 10px;line-height:1.6}
+  </style>
+</head>
+<body>
+<header class="top">
+  <h1>我收到的评价</h1>
+  <div class="who"><span id="whoName"></span> · <a class="link" href="javascript:logout()">退出</a></div>
+</header>
+
+<div class="wrap">
+  <p class="muted" style="margin:12px 0 0">按题均分只给汇总；学生填的总体评价和文字建议匿名展示，看不到是谁评的。</p>
+
+  <div id="taskList"></div>
+
+  <div id="detail" hidden>
+    <div class="card">
+      <div class="row">
+        <h3 id="dTitle">—</h3>
+        <button class="btn ghost btn-sm" onclick="closeDetail()">关闭</button>
+      </div>
+      <div class="muted" id="dMeta"></div>
+    </div>
+    <div class="card" id="dQuestions"></div>
+    <div class="card" id="dFeedback"></div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+const user = requireLogin(2);
+if (user) document.getElementById('whoName').textContent = user.name;
+
+async function load() {
+  const box = document.getElementById('taskList');
+  try {
+    const list = await api('/teacher/tasks');
+    if (!list.length) { box.innerHTML = '<div class="card muted">暂无被评任务</div>'; return; }
+    box.innerHTML = list.map(t => `
+      <div class="card" onclick="openDetail(${t.taskId}, '${esc(t.className)}', '${esc(t.courseName)}')">
+        <div class="row">
+          <div>
+            <h3>${esc(t.className)}　${esc(t.courseName)}</h3>
+            <div class="muted">有效份数：${t.validCount} 份</div>
+          </div>
+          <div style="text-align:right">
+            <b style="font-size:22px">${t.avgScore == null ? '—' : t.avgScore}</b>
+            <div class="muted">${t.avgScore == null ? '样本不足5份' : '百分制均分'}</div>
+          </div>
+        </div>
+      </div>`).join('');
+  } catch (e) {
+    box.innerHTML = '<div class="card muted">' + esc(e.message) + '</div>';
+  }
+}
+
+async function openDetail(taskId, className, courseName) {
+  try {
+    const [list, fb] = await Promise.all([
+      api('/teacher/task/' + taskId + '/indicators'),
+      api('/teacher/task/' + taskId + '/feedback')
+    ]);
+    document.getElementById('dTitle').textContent = className + '　' + courseName;
+    const valid = list.filter(q => q.avgScore != null).length;
+    document.getElementById('dMeta').textContent = valid
+      ? '按题均分（满分 5 分），样本不足 5 份的题目不显示数值'
+      : '该任务有效样本不足 5 份，暂不展示明细';
+    document.getElementById('dQuestions').innerHTML = list.map(q => `
+      <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+        <div style="font-size:14px"><span class="no" style="color:#6b7280">${q.questionNo}.</span>${esc(q.name)}</div>
+        <div class="row" style="margin-top:6px">
+          <div class="bar" style="flex:1"><i style="width:${q.avgScore == null ? 0 : (q.avgScore / 5 * 100)}%"></i></div>
+          <b style="width:44px;text-align:right">${q.avgScore == null ? '—' : q.avgScore}</b>
+        </div>
+      </div>`).join('');
+    renderFeedback(fb || []);
+    document.getElementById('detail').hidden = false;
+    document.getElementById('detail').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast(e.message); }
+}
+
+const OVERALL_TEXT = ['', '非常不满意', '不太满意', '一般', '比较满意', '非常满意'];
+const OPEN_LABELS = {
+  '101': '最值得肯定的做法',
+  '102': '需要改进什么',
+  '103': '学习中的主要困难',
+  '104': '对教学和学校管理的意见'
+};
+
+function renderFeedback(fb) {
+  const box = document.getElementById('dFeedback');
+  if (!fb.length) {
+    box.innerHTML = '<h3>学生的总体评价与建议</h3><div class="muted" style="margin-top:8px">暂时还没有收到评价。</div>';
+    return;
+  }
+  const items = fb.map((r, i) => {
+    const good = (r.tagsGood || '').split(',').filter(Boolean);
+    const bad = (r.tagsImprove || '').split(',').filter(Boolean);
+    const ans = r.answers || {};
+    const textRows = Object.keys(OPEN_LABELS).filter(k => (ans[k] || '').trim()).map(k => `
+      <div class="fb-open">
+        <div class="muted" style="font-size:12px">${OPEN_LABELS[k]}</div>
+        <div>${esc(ans[k])}</div>
+      </div>`).join('');
+    const chips = arr => arr.length
+      ? arr.map(t => `<span class="chip static">${esc(t)}</span>`).join('') : '<span class="muted">未选</span>';
+    const body = (!good.length && !bad.length && !textRows)
+      ? '<div class="muted" style="font-size:13px;margin-top:6px">只打了分，没有选标签也没写文字</div>'
+      : `<div class="fb-line"><span class="muted">最值得肯定</span><span>${chips(good)}</span></div>
+      <div class="fb-line"><span class="muted">最需改进</span><span>${chips(bad)}</span></div>
+      ${textRows}`;
+    return `<div class="fb-item">
+      <div class="fb-head">
+        <b>第 ${i + 1} 份</b>
+        <span class="muted">${esc(String(r.submitTime || '').replace('T', ' ').slice(0, 16))}</span>
+        <span class="tag">${r.overall ? OVERALL_TEXT[r.overall] + ' ' + r.overall + '/5' : '未选满意度'}</span>
+      </div>
+      ${body}
+    </div>`;
+  }).join('');
+  box.innerHTML = `<h3>学生的总体评价与建议 <span class="muted" style="font-weight:400">（${fb.length} 份，匿名）</span></h3>
+    <div class="muted" style="margin-top:6px">按提交顺序排列，不显示评价人。文字只代表学生个人看法，供改进教学参考。</div>
+    <div style="margin-top:12px">${items}</div>`;
+}
+
+function closeDetail() { document.getElementById('detail').hidden = true; }
+
+load();
+</script>
+</body>
+</html>
